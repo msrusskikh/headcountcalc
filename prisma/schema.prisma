@@ -1,0 +1,198 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // The connection URL is configured in prisma.config.ts via env var DATABASE_URL
+}
+
+enum Role {
+  HR_ADMIN
+  MANAGER
+  VIEWER
+}
+
+enum ScenarioType {
+  BASELINE
+  MANAGER_DRAFT
+  MANAGER_SUBMITTED
+  HR_PROPOSAL
+  APPROVED
+}
+
+enum ScenarioStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  NEEDS_CHANGES
+  REJECTED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACTOR
+}
+
+model User {
+  id            String   @id @default(cuid())
+  name          String?
+  email         String   @unique
+  passwordHash  String
+  role          Role
+  managerTeam   Team?    @relation("ManagerOfTeam", fields: [managerTeamId], references: [id])
+  managerTeamId String?  @unique
+
+  scenarios     Scenario[] @relation("ScenarioOwner")
+  proposals     Proposal[] @relation("ProposalSubmitter")
+  reviews       Proposal[] @relation("ProposalReviewer")
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Team {
+  id            String   @id @default(cuid())
+  name          String
+  parentTeam    Team?    @relation("TeamHierarchy", fields: [parentTeamId], references: [id])
+  parentTeamId  String?
+  subTeams      Team[]   @relation("TeamHierarchy")
+
+  manager       User?    @relation("ManagerOfTeam")
+  employees     Employee[]
+  teamGoals     TeamGoal[]
+  scenarios     Scenario[]
+  newTeamChangeItems ChangeItem[] @relation("ChangeItemNewTeam")
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Employee {
+  id                 String          @id @default(cuid())
+  externalEmployeeId String?
+  name               String
+  title              String?
+  team               Team            @relation(fields: [teamId], references: [id])
+  teamId             String
+  location           String?
+  employmentType     EmploymentType  @default(FULL_TIME)
+  baseAnnualCost     Decimal         @db.Decimal(12, 2)
+  currency           String          @default("USD")
+  active             Boolean         @default(true)
+
+  changeItems        ChangeItem[]
+
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+}
+
+model OrgGoal {
+  id                           String   @id @default(cuid())
+  year                         Int
+  targetHeadcountReductionPct  Float
+  targetCostReductionPct       Float
+  notes                        String?
+
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+
+  @@unique([year])
+}
+
+model TeamGoal {
+  id               String  @id @default(cuid())
+  team             Team    @relation(fields: [teamId], references: [id])
+  teamId           String
+  year             Int
+  targetHeadcount  Int?
+  targetAnnualCost Decimal? @db.Decimal(14, 2)
+
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([teamId, year])
+}
+
+model Scenario {
+  id                 String          @id @default(cuid())
+  name               String
+  type               ScenarioType
+  status             ScenarioStatus
+  year               Int
+  owner              User            @relation("ScenarioOwner", fields: [ownerUserId], references: [id])
+  ownerUserId        String
+  team               Team?           @relation(fields: [teamId], references: [id])
+  teamId             String?
+  derivedFrom        Scenario?       @relation("ScenarioDerivation", fields: [derivedFromScenarioId], references: [id])
+  derivedFromScenarioId String?
+  derivedScenarios   Scenario[]      @relation("ScenarioDerivation")
+
+  changeItems        ChangeItem[]
+  proposal           Proposal?
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([teamId])
+  @@index([year])
+}
+
+model ChangeItem {
+  id            String    @id @default(cuid())
+  scenario      Scenario  @relation(fields: [scenarioId], references: [id])
+  scenarioId    String
+  employee      Employee  @relation(fields: [employeeId], references: [id])
+  employeeId    String
+
+  action        String
+  /// Month in which the change takes effect (1-12)
+  effectiveMonth Int
+  newTeam       Team?     @relation("ChangeItemNewTeam", fields: [newTeamId], references: [id])
+  newTeamId     String?
+  newAnnualCost Decimal?  @db.Decimal(12, 2)
+  comment       String?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([scenarioId])
+  @@index([employeeId])
+}
+
+model Proposal {
+  id               String        @id @default(cuid())
+  scenario         Scenario      @relation(fields: [scenarioId], references: [id])
+  scenarioId       String        @unique
+
+  submittedBy      User          @relation("ProposalSubmitter", fields: [submittedByUserId], references: [id])
+  submittedByUserId String
+  submittedAt      DateTime      @default(now())
+
+  reviewedBy       User?         @relation("ProposalReviewer", fields: [reviewedByUserId], references: [id])
+  reviewedByUserId String?
+  reviewedAt       DateTime?
+
+  reviewStatus     ReviewStatus  @default(PENDING)
+  reviewComment    String?
+
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([submittedByUserId])
+  @@index([reviewedByUserId])
+}
